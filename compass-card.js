@@ -178,7 +178,7 @@ function parseDirectionDegrees(value) {
   }
 
   const alias = DIRECTION_ALIASES[normalizeDirectionValue(cleaned)];
-  if (alias !== undefined) {
+  if (Number.isFinite(alias)) {
     return alias;
   }
 
@@ -292,9 +292,9 @@ function normalizeMoonPhase(value) {
   return MOON_PHASE_ALIASES[normalized] || null;
 }
 
-function getDirectionLabel(degrees, fallbackValue, language) {
+function getDirectionLabel(degrees, language) {
   if (degrees === null) {
-    return fallbackValue ? String(fallbackValue).trim() : "N/A";
+    return "—";
   }
 
   const index = Math.round(degrees / 22.5) % 16;
@@ -337,20 +337,16 @@ function getObserverCoordinates(hass, config) {
 
 function formatSpeed(state, decimals) {
   if (state === undefined || state === null) {
-    return "N/A";
+    return null;
   }
 
   const text = String(state).trim();
   if (!text) {
-    return "N/A";
+    return null;
   }
 
   const numeric = Number.parseFloat(text.replace(",", "."));
-  if (!Number.isFinite(numeric)) {
-    return text;
-  }
-
-  return numeric.toFixed(decimals);
+  return Number.isFinite(numeric) ? numeric.toFixed(decimals) : null;
 }
 
 function formatDegrees(degrees, decimals) {
@@ -1540,11 +1536,7 @@ class CompassCard extends HTMLElement {
 
     const rawDirection = directionState?.state;
     const directionDegrees = parseDirectionDegrees(rawDirection);
-    const directionLabel = getDirectionLabel(
-      directionDegrees,
-      rawDirection,
-      directionLanguage
-    );
+    const directionLabel = getDirectionLabel(directionDegrees, directionLanguage);
     const speedValue = formatSpeed(
       speedState?.state,
       this._config.speed_decimals
@@ -1555,28 +1547,30 @@ class CompassCard extends HTMLElement {
       this._config.degree_decimals
     );
 
-    const unavailable =
-      !directionState ||
-      !speedState ||
-      directionState.state === "unavailable" ||
-      speedState.state === "unavailable" ||
-      directionState.state === "unknown" ||
-      speedState.state === "unknown";
-
-    const rotation = directionDegrees ?? 0;
-    let subtitle = "";
-    if (unavailable) {
-      subtitle = "Entity unavailable";
-    } else {
-      const subtitleParts = [];
-      if (this._config.show_degrees) {
-        subtitleParts.push(degreesLabel);
-      }
-      if (compassStatus) {
-        subtitleParts.push(compassStatus);
-      }
-      subtitle = subtitleParts.join(" | ");
+    const directionAvailable = directionDegrees !== null;
+    const speedAvailable = speedValue !== null;
+    const windUnavailable = !directionAvailable && !speedAvailable;
+    const labels = directionLanguage === "cs"
+      ? { noData: "Bez dat", noDirection: "Bez směru", noSpeed: "Bez rychlosti" }
+      : { noData: "No data", noDirection: "No direction", noSpeed: "No speed" };
+    const subtitleParts = [];
+    if (directionAvailable && this._config.show_degrees) {
+      subtitleParts.push(degreesLabel);
     }
+    if (windUnavailable) {
+      subtitleParts.push(labels.noData);
+    } else if (!directionAvailable) {
+      subtitleParts.push(labels.noDirection);
+    } else if (!speedAvailable) {
+      subtitleParts.push(labels.noSpeed);
+    }
+    if (compassStatus) {
+      subtitleParts.push(compassStatus);
+    }
+    const subtitle = subtitleParts.join(" | ");
+    const speedLabel = speedAvailable
+      ? escapeHtml(speedValue + (speedUnit ? " " + speedUnit : ""))
+      : windUnavailable ? "" : "—";
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -1675,6 +1669,7 @@ class CompassCard extends HTMLElement {
           width: min(100%, 320px);
           margin: 0 auto;
           aspect-ratio: 1;
+          container-type: inline-size;
         }
 
         svg {
@@ -1887,11 +1882,12 @@ class CompassCard extends HTMLElement {
 
         .center-wrap {
           position: absolute;
-          inset: 50%;
+          inset: 50% auto auto 50%;
           width: 42%;
           height: 42%;
           transform: translate(-50%, -50%);
           display: grid;
+          grid-template-columns: minmax(0, 1fr);
           place-items: center;
           border-radius: 50%;
           background:
@@ -1905,8 +1901,15 @@ class CompassCard extends HTMLElement {
           backdrop-filter: blur(6px);
         }
 
+        .center-content {
+          width: 100%;
+          min-width: 0;
+          overflow-wrap: anywhere;
+        }
+
         .direction {
           font-size: clamp(1.9rem, 7vw, 2.8rem);
+          font-size: clamp(1rem, 14cqi, 2.8rem);
           line-height: 1;
           font-weight: 800;
           font-family: "Avenir Next Condensed", "Avenir Next", "Trebuchet MS", sans-serif;
@@ -1914,16 +1917,30 @@ class CompassCard extends HTMLElement {
           text-transform: uppercase;
         }
 
+        .direction--unavailable {
+          color: var(--compass-muted);
+        }
+
         .speed {
           margin-top: 6px;
           font-size: clamp(0.92rem, 2.8vw, 1.05rem);
+          font-size: clamp(0.65rem, 5.3cqi, 1.05rem);
           font-weight: 600;
           color: var(--compass-ink);
+        }
+
+        .speed--unavailable {
+          color: var(--compass-muted);
+        }
+
+        .speed:empty {
+          display: none;
         }
 
         .subtitle {
           margin-top: 4px;
           font-size: 0.76rem;
+          font-size: clamp(0.6rem, 3.8cqi, 0.76rem);
           color: var(--compass-muted);
           letter-spacing: 0.08em;
           text-transform: uppercase;
@@ -2015,18 +2032,20 @@ class CompassCard extends HTMLElement {
                   `
                   : ""
               }
-              <g transform="rotate(${rotation} 140 140)" style="opacity: ${directionDegrees === null ? "0.24" : "1"}">
-                <circle class="arrow-glow" cx="140" cy="140" r="10"></circle>
-                <line class="arrow-line" x1="140" y1="140" x2="140" y2="72"></line>
-                <path class="arrow-head" d="M140 42 L126 82 L140 72 L154 82 Z"></path>
-              </g>
+              ${directionAvailable ? `
+                <g transform="rotate(${directionDegrees} 140 140)">
+                  <circle class="arrow-glow" cx="140" cy="140" r="10"></circle>
+                  <line class="arrow-line" x1="140" y1="140" x2="140" y2="72"></line>
+                  <path class="arrow-head" d="M140 42 L126 82 L140 72 L154 82 Z"></path>
+                </g>
+              ` : ""}
             </g>
           </svg>
 
           <div class="center-wrap">
-            <div>
-              <div class="direction">${directionLabel}</div>
-              <div class="speed">${speedValue}${speedUnit ? ` ${speedUnit}` : ""}</div>
+            <div class="center-content">
+              <div class="direction${directionAvailable ? "" : " direction--unavailable"}">${directionLabel}</div>
+              <div class="speed${speedAvailable ? "" : " speed--unavailable"}">${speedLabel}</div>
               <div class="subtitle">${subtitle}</div>
               <div class="moon-phase">${moonCaption}</div>
             </div>
