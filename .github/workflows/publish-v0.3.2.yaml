@@ -1,0 +1,38 @@
+name: Publish v0.3.2 from master
+
+on:
+  push:
+    branches:
+      - release/v0.3.2
+    paths:
+      - .github/workflows/publish-v0.3.2.yaml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-v0.3.2
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2ffe4fd52f741abde4295dc314aa52c516cf326
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/*.test.cjs
+      - name: Publish patch release from pinned master commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v0.3.2 compass-card.js README.md hacs.json \
+            --target c2ffe4fd52f741abde4295dc314aa52c516cf326 \
+            --title v0.3.2 \
+            --generate-notes \
+            --latest
